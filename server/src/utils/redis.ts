@@ -7,13 +7,23 @@ class RedisClient {
 
   private constructor() {
     this.client = new Redis(CONFIG.REDIS_URL, {
-      maxRetriesPerRequest: 3,
-      enableReadyCheck: true,
+      maxRetriesPerRequest: 1,
+      enableReadyCheck: false,
       lazyConnect: true,
+      retryStrategy: (times) => {
+        if (times > 3) {
+          return null;
+        }
+        return 5000;
+      },
     });
 
+    let errorLogged = false;
     this.client.on('error', (err) => {
-      console.error('[Redis] Error:', err);
+      if (!errorLogged) {
+        console.warn('[Redis] Connection error (will retry):', err.message);
+        errorLogged = true;
+      }
     });
 
     this.client.on('connect', () => {
@@ -118,6 +128,15 @@ class RedisClient {
 
   public async srem(key: string, ...members: string[]): Promise<number> {
     return this.client.srem(key, ...members);
+  }
+
+  public async sismember(key: string, member: string): Promise<boolean> {
+    const result = await this.client.sismember(key, member);
+    return result === 1;
+  }
+
+  public async scard(key: string): Promise<number> {
+    return this.client.scard(key);
   }
 
   public async expire(key: string, seconds: number): Promise<number> {

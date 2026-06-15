@@ -101,6 +101,29 @@ export class TournamentService {
     return tournament.registeredPlayers.length;
   }
 
+  static async joinMatchmaking(userId: string, type: string = '1v1'): Promise<{ success: boolean; message?: string; queuePosition?: number }> {
+    const user = await UserModel.findById(userId);
+    if (!user) return { success: false, message: '用户不存在' };
+
+    const queueKey = CACHE_KEYS.matchQueue;
+    const isInQueue = await redis.sismember(queueKey, userId);
+    if (isInQueue) {
+      const members = await redis.smembers(queueKey);
+      return { success: true, message: '已在匹配队列中', queuePosition: members.indexOf(userId) + 1 };
+    }
+
+    await redis.sadd(queueKey, userId);
+    const count = await redis.scard(queueKey);
+
+    return { success: true, message: '已加入匹配队列', queuePosition: count };
+  }
+
+  static async leaveMatchmaking(userId: string): Promise<{ success: boolean; message?: string }> {
+    const queueKey = CACHE_KEYS.matchQueue;
+    await redis.srem(queueKey, userId);
+    return { success: true, message: '已离开匹配队列' };
+  }
+
   static startMatchmaking(): void {
     setInterval(() => this.processMatchmaking(), 5000);
   }
@@ -179,15 +202,14 @@ export class TournamentService {
     return match;
   }
 
-  static async submitFirework(matchId: string, userId: string, fireworkId: string): Promise<{ success: boolean; message?: string }> {
+  static async submitFirework(matchId: string, userId: string, fireworkId: string, round?: number): Promise<{ success: boolean; message?: string; match?: any }> {
     const match = await TournamentMatchModel.findById(matchId);
     if (!match) return { success: false, message: '比赛不存在' };
-    if (match.status !== 'waiting') return { success: false, message: '比赛已开始或已结束' };
+    if (match.status !== 'waiting' && match.status !== 'submission') return { success: false, message: '比赛已开始或已结束' };
 
     const firework = await CraftedFireworkModel.findById(fireworkId);
     if (!firework) return { success: false, message: '烟花不存在' };
     if (firework.userId.toString() !== userId) return { success: false, message: '只能使用自己制作的烟花' };
-    if (firework.usedInTournament) return { success: false, message: '该烟花已被使用过' };
 
     const isPlayer1 = match.player1.userId.toString() === userId;
     const isPlayer2 = match.player2.userId.toString() === userId;
@@ -196,25 +218,28 @@ export class TournamentService {
 
     if (isPlayer1) {
       match.player1.fireworkId = firework._id;
+      match.player1.firework = firework;
       match.player1.fireworkAttributes = firework.attributes;
+      match.player1.submittedAt = new Date();
     } else {
       match.player2.fireworkId = firework._id;
+      match.player2.firework = firework;
       match.player2.fireworkAttributes = firework.attributes;
+      match.player2.submittedAt = new Date();
     }
 
-    firework.usedInTournament = match._id;
-    await firework.save();
-
     if (match.player1.fireworkId && match.player2.fireworkId) {
-      match.status = 'launching';
+      match.status = 'in_progress';
+      match.currentPhase = 'launching';
       match.startedAt = new Date();
       this.simulateMatch(match);
     }
 
     await match.save();
     await redis.del(CACHE_KEYS.match(matchId));
+    await redis.publish('match_updates', JSON.stringify({ matchId, status: match.status }));
 
-    return { success: true };
+    return { success: true, match };
   }
 
   static addLiveEvent(match: ITournamentMatch, type: LiveEvent['type'], playerId?: string, data: Record<string, any> = {}): void {
@@ -231,10 +256,12 @@ export class TournamentService {
     const weatherConfig = WEATHER_CONFIG[match.weather];
 
     const runPhase = async (phase: 'launching' | 'exploding' | 'scoring', duration: number) => {
-      match.status = phase;
+      match.status = phase === 'launching' ? 'in_progress' : 'in_progress';
+      match.currentPhase = phase;
       await match.save();
       await redis.set(CACHE_KEYS.match(match._id.toString()), JSON.stringify(match), 3600);
-      await redis.publish('match_updates', JSON.stringify({ matchId: match._id, status: phase }));
+      await redis.publish('match_updates', JSON.stringify({ matchId: match._id, status: phase, currentPhase: phase }));
+      await redis.publish('match_events', JSON.stringify({ matchId: match._id, type: 'phase_change', phase, timestamp: Date.now() }));
       await new Promise(r => setTimeout(r, duration));
     };
 
@@ -242,6 +269,8 @@ export class TournamentService {
 
     this.addLiveEvent(match, 'launch', match.player1.userId.toString(), { angle: match.player1.fireworkAttributes?.launchHeight || 0 });
     this.addLiveEvent(match, 'launch', match.player2.userId.toString(), { angle: match.player2.fireworkAttributes?.launchHeight || 0 });
+    await redis.publish('match_events', JSON.stringify({ matchId: match._id, type: 'launch', playerId: match.player1.userId, data: { height: match.player1.fireworkAttributes?.launchHeight || 0 }, timestamp: Date.now() }));
+    await redis.publish('match_events', JSON.stringify({ matchId: match._id, type: 'launch', playerId: match.player2.userId, data: { height: match.player2.fireworkAttributes?.launchHeight || 0 }, timestamp: Date.now() }));
 
     await runPhase('exploding', 4000);
 
@@ -258,6 +287,7 @@ export class TournamentService {
         effects: finalEffects,
         particleCount: p1Attrs.particleCount,
       });
+      await redis.publish('match_events', JSON.stringify({ matchId: match._id, type: 'explosion', playerId: match.player1.userId, data: { height: finalHeight, radius: finalRadius, effects: finalEffects }, timestamp: Date.now() }));
     }
     if (p2Attrs) {
       const finalHeight = Math.round(p2Attrs.launchHeight * weatherConfig.heightModifier);
@@ -269,6 +299,7 @@ export class TournamentService {
         effects: finalEffects,
         particleCount: p2Attrs.particleCount,
       });
+      await redis.publish('match_events', JSON.stringify({ matchId: match._id, type: 'explosion', playerId: match.player2.userId, data: { height: finalHeight, radius: finalRadius, effects: finalEffects }, timestamp: Date.now() }));
     }
 
     await runPhase('scoring', 3000);
@@ -308,12 +339,20 @@ export class TournamentService {
     }, 0);
 
     match.winner = totalP1Score >= totalP2Score ? match.player1.userId : match.player2.userId;
+    match.winnerUsername = totalP1Score >= totalP2Score ? match.player1.username : match.player2.username;
+    match.winnerScore = totalP1Score >= totalP2Score ? totalP1Score : totalP2Score;
+    match.player1.totalScore = totalP1Score;
+    match.player2.totalScore = totalP2Score;
+    match.player1.score = totalP1Score;
+    match.player2.score = totalP2Score;
     match.status = 'finished';
+    match.currentPhase = 'finished';
     match.finishedAt = new Date();
 
     await match.save();
     await redis.del(CACHE_KEYS.match(match._id.toString()));
-    await redis.publish('match_updates', JSON.stringify({ matchId: match._id, status: 'finished', winner: match.winner }));
+    await redis.publish('match_updates', JSON.stringify({ matchId: match._id, status: 'finished', winner: match.winner, winnerScore: match.winnerScore }));
+    await redis.publish('match_events', JSON.stringify({ matchId: match._id, type: 'result', data: { winner: match.winner, winnerUsername: match.winnerUsername, winnerScore: match.winnerScore, p1Score: totalP1Score, p2Score: totalP2Score }, timestamp: Date.now() }));
 
     await this.distributeRewards(match, totalP1Score, totalP2Score);
   }
@@ -495,5 +534,55 @@ export class TournamentService {
       await redis.set(cacheKey, JSON.stringify(match), 60);
     }
     return match;
+  }
+
+  static async getMatchState(matchId: string, userId?: string): Promise<{ success: boolean; match?: any; message?: string }> {
+    const match = await this.getMatch(matchId);
+    if (!match) {
+      return { success: false, message: '比赛不存在' };
+    }
+    return { success: true, match };
+  }
+
+  static async getMatchEvents(matchId: string): Promise<{ success: boolean; events: any[] }> {
+    const match = await this.getMatch(matchId);
+    if (!match) {
+      return { success: false, events: [] };
+    }
+    const events = (match.liveEvents || []).map(e => ({
+      id: e.id,
+      type: e.type,
+      message: this.getEventMessage(e),
+      timestamp: e.timestamp,
+      playerId: e.playerId,
+      data: e.data,
+    }));
+    return { success: true, events };
+  }
+
+  private static getEventMessage(event: any): string {
+    const msgs: Record<string, string> = {
+      launch: '烟花升空！',
+      explosion: '烟花绽放！',
+      skill: '释放技能！',
+      jury: '评审打分',
+      cheer: '观众喝彩！',
+      phase_change: '阶段切换',
+      result: '比赛结束',
+    };
+    return msgs[event.type] || event.type;
+  }
+
+  static async getActiveTournaments(): Promise<{ success: boolean; tournaments: any[] }> {
+    const today = new Date();
+    const tournament = await this.getOrCreateDailyTournament(today);
+    return {
+      success: true,
+      tournaments: [tournament],
+    };
+  }
+
+  static async registerTournament(tournamentId: string, userId: string): Promise<{ success: boolean; message?: string; tournament?: any }> {
+    return this.registerPlayer(userId);
   }
 }

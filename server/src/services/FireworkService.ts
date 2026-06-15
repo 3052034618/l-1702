@@ -181,7 +181,7 @@ export class FireworkService {
     const { triggered, chances } = this.calculateSpecialEffects(
       materials,
       skillLevel,
-      guildBonuses,
+      guildBonuses || undefined,
       festivalActive
     );
 
@@ -425,7 +425,7 @@ export class FireworkService {
     if (recipe.approvalStatus !== 'pending') return { success: false, message: '该配方已被审批' };
 
     recipe.approvalStatus = status;
-    recipe.approvedBy = reviewerId;
+    recipe.approvedBy = reviewerId as any;
     await recipe.save();
 
     return { success: true, recipe };
@@ -454,6 +454,6 @@ export class FireworkService {
     await apprentice.save();
 
     await redis.del(CACHE_KEYS.user(apprenticeId));
-    return { success: true, newRank };
+    return { success: true, newRank: nextRank };
   }
 }

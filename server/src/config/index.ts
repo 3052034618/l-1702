@@ -177,6 +177,36 @@ export const SKILL_CONFIG: Record<string, {
   },
 };
 
+export const JUDGE_CONFIG = [
+  {
+    id: 'star_master',
+    name: '烟花大师·星辰',
+    avatar: '🌟',
+    title: '首席评审',
+    bias: { visual: 1.2, creativity: 1.0, technical: 0.9 },
+    description: '追求极致视觉效果的评审大师',
+    scoreMultiplier: 1.0,
+  },
+  {
+    id: 'rainbow_scholar',
+    name: '色彩学家·虹光',
+    avatar: '🎨',
+    title: '资深评审',
+    bias: { visual: 1.1, creativity: 1.2, technical: 0.8 },
+    description: '注重创意和色彩的艺术评审',
+    scoreMultiplier: 1.0,
+  },
+  {
+    id: 'iron_engraver',
+    name: '工程师·铸匠',
+    avatar: '⚙️',
+    title: '技术评审',
+    bias: { visual: 0.8, creativity: 0.9, technical: 1.3 },
+    description: '严谨的技术派评审专家',
+    scoreMultiplier: 1.0,
+  },
+];
+
 export const RANK_EXP_REQUIREMENTS: Record<string, number> = {
   apprentice: 0,
   journeyman: 500,

@@ -81,6 +81,7 @@ export class GuildService {
       username: user.username,
       avatar: user.avatar,
       rank: 'member',
+      joinedAt: new Date(),
       contribution: 0,
       weeklyContribution: 0,
     });

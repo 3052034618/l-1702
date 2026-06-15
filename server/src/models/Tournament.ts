@@ -4,33 +4,46 @@ import { TournamentStatus, WeatherType, SkillType, LiveEvent } from '../types';
 export interface ITournamentMatch extends Document {
   tournamentId: string;
   round: number;
+  totalRounds?: number;
+  currentRound?: number;
+  currentPhase?: string;
   player1: {
     userId: mongoose.Types.ObjectId;
     username: string;
     avatar: string;
     fireworkId?: mongoose.Types.ObjectId;
+    firework?: any;
     fireworkAttributes?: any;
     score: number;
+    totalScore?: number;
     cheers: number;
     skillsUsed: SkillType[];
     shieldActive: boolean;
+    submittedAt?: Date;
+    skillLevel?: number;
   };
   player2: {
     userId: mongoose.Types.ObjectId;
     username: string;
     avatar: string;
     fireworkId?: mongoose.Types.ObjectId;
+    firework?: any;
     fireworkAttributes?: any;
     score: number;
+    totalScore?: number;
     cheers: number;
     skillsUsed: SkillType[];
     shieldActive: boolean;
+    submittedAt?: Date;
+    skillLevel?: number;
   };
   weather: WeatherType;
   weatherModifier: number;
   jury: Array<{ name: string; score: number; comment: string }>;
-  status: 'waiting' | 'launching' | 'exploding' | 'scoring' | 'finished';
+  status: 'waiting' | 'submission' | 'in_progress' | 'launching' | 'exploding' | 'scoring' | 'finished';
   winner?: mongoose.Types.ObjectId;
+  winnerUsername?: string;
+  winnerScore?: number;
   startedAt?: Date;
   finishedAt?: Date;
   liveEvents: LiveEvent[];
@@ -72,9 +85,12 @@ const PlayerSchema = new Schema({
   fireworkId: { type: Schema.Types.ObjectId, ref: 'CraftedFirework' },
   fireworkAttributes: Schema.Types.Mixed,
   score: { type: Number, default: 0 },
+  totalScore: { type: Number, default: 0 },
   cheers: { type: Number, default: 0 },
   skillsUsed: { type: [String], default: [] },
   shieldActive: { type: Boolean, default: false },
+  submittedAt: Date,
+  skillLevel: { type: Number, default: 1 },
 });
 
 const JurySchema = new Schema({
@@ -95,6 +111,9 @@ const TournamentMatchSchema = new Schema<ITournamentMatch>(
   {
     tournamentId: { type: String, required: true, index: true },
     round: { type: Number, required: true },
+    totalRounds: { type: Number, default: 3 },
+    currentRound: { type: Number, default: 1 },
+    currentPhase: { type: String, default: 'waiting' },
     player1: { type: PlayerSchema, required: true },
     player2: { type: PlayerSchema, required: true },
     weather: { type: String, default: 'clear' },
@@ -102,6 +121,8 @@ const TournamentMatchSchema = new Schema<ITournamentMatch>(
     jury: { type: [JurySchema], default: [] },
     status: { type: String, default: 'waiting', index: true },
     winner: { type: Schema.Types.ObjectId, ref: 'User' },
+    winnerUsername: String,
+    winnerScore: Number,
     startedAt: Date,
     finishedAt: Date,
     liveEvents: { type: [LiveEventSchema], default: [] },

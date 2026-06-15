@@ -75,7 +75,24 @@ export class SocketService {
         console.log(`[Socket] ${username} 订阅比赛 ${matchId}`);
       });
 
+      socket.on('joinMatch', (matchId: string) => {
+        socket.join(`match:${matchId}`);
+        console.log(`[Socket] ${username} 加入比赛房间 ${matchId}`);
+      });
+
+      socket.on('joinRoom', (room: string) => {
+        socket.join(room);
+      });
+
       socket.on('unsubscribe:match', (matchId: string) => {
+        socket.leave(`match:${matchId}`);
+      });
+
+      socket.on('leaveRoom', (room: string) => {
+        socket.leave(room);
+      });
+
+      socket.on('leaveMatch', (matchId: string) => {
         socket.leave(`match:${matchId}`);
       });
 
@@ -166,7 +183,7 @@ export class SocketService {
     subscriber.on('connect', () => console.log('[Redis Pub/Sub] Subscriber connected'));
     subscriber.on('error', (err) => console.error('[Redis Pub/Sub] Error:', err));
 
-    subscriber.subscribe('match_updates', 'announcements', 'tournament_updates', (err) => {
+    subscriber.subscribe('match_updates', 'match_events', 'announcements', 'tournament_updates', (err) => {
       if (err) console.error('[Redis Pub/Sub] Subscribe error:', err);
     });
 
@@ -177,6 +194,14 @@ export class SocketService {
         if (channel === 'match_updates') {
           if (data.matchId) {
             this.io.to(`match:${data.matchId}`).emit('match:update', data);
+            this.io.to(`match:${data.matchId}`).emit('matchUpdate', data);
+          }
+        }
+
+        if (channel === 'match_events') {
+          if (data.matchId) {
+            this.io.to(`match:${data.matchId}`).emit('match:event', data);
+            this.io.to(`match:${data.matchId}`).emit('matchEvent', data);
           }
         }
 
@@ -188,11 +213,13 @@ export class SocketService {
           await redis.lpush(CACHE_KEYS.announcements, JSON.stringify(announcement));
           await redis.expire(CACHE_KEYS.announcements, 86400 * 7);
           this.io.emit('announcement:new', announcement);
+          this.io.emit('announcement', announcement);
         }
 
         if (channel === 'tournament_updates') {
           if (data.tournamentId) {
             this.io.to(`tournament:${data.tournamentId}`).emit('tournament:update', data);
+            this.io.to(`tournament:${data.tournamentId}`).emit('tournamentUpdate', data);
           }
         }
       } catch (error) {

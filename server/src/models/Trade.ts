@@ -9,6 +9,9 @@ export interface ITradeListing extends Document {
   itemName: string;
   itemMaterialType?: string;
   itemQuality?: MaterialQuality;
+  itemIcon?: string;
+  qualityLevel?: number;
+  totalPrice?: number;
   quantity: number;
   price: number;
   suggestedPriceMin: number;

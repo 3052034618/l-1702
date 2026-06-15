@@ -70,7 +70,7 @@ export class UserController {
         }
       }
 
-      const token = jwt.sign({ id: user._id.toString() }, CONFIG.JWT_SECRET, {
+      const token = (jwt as any).sign({ id: user._id.toString() }, CONFIG.JWT_SECRET, {
         expiresIn: CONFIG.JWT_EXPIRES_IN,
       });
 
@@ -112,7 +112,7 @@ export class UserController {
         return;
       }
 
-      const token = jwt.sign({ id: user._id.toString() }, CONFIG.JWT_SECRET, {
+      const token = (jwt as any).sign({ id: user._id.toString() }, CONFIG.JWT_SECRET, {
         expiresIn: CONFIG.JWT_EXPIRES_IN,
       });
 

@@ -138,7 +138,7 @@ const MarketPage: React.FC = () => {
   };
 
   const filteredListings = listings.filter((l) =>
-    (searchQuery
+    searchQuery
       ? l.itemName.toLowerCase().includes(searchQuery.toLowerCase())
       : true
   );
@@ -445,7 +445,7 @@ const MarketPage: React.FC = () => {
                     type="number"
                     min={1}
                     value={sellQuantity}
-                    onChange={(e) => setSellQuantity(Math.max(1, Number(e.target.value))}
+                    onChange={(e) => setSellQuantity(Math.max(1, Number(e.target.value)))}
                     className="input-field"
                   />
                 </div>
@@ -495,7 +495,7 @@ const MarketPage: React.FC = () => {
                   type="number"
                   min={1}
                   value={sellPrice}
-                  onChange={(e) => setSellPrice(Math.max(1, Number(e.target.value))}
+                  onChange={(e) => setSellPrice(Math.max(1, Number(e.target.value)))}
                   className="input-field text-lg font-bold text-amber-400"
                 />
               </div>

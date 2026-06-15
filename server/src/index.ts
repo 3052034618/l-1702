@@ -10,6 +10,7 @@ import { redis } from './utils/redis';
 import { SocketService } from './services/SocketService';
 import { TournamentService } from './services/TournamentService';
 import routes from './routes';
+import { mockMiddleware } from './middleware/mockMiddleware';
 
 dotenv.config();
 
@@ -30,8 +31,6 @@ app.use(cors({ origin: '*', credentials: true }));
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
 
-app.use('/api/v1', routes);
-
 app.get('/api/health', async (req, res) => {
   const dbState = mongoose.connection.readyState;
   const onlineCount = await redis.smembers('players:online').catch(() => []);
@@ -45,31 +44,55 @@ app.get('/api/health', async (req, res) => {
   });
 });
 
-app.use((req, res) => {
-  res.status(404).json({ success: false, message: '接口不存在' });
-});
-
-app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
-  console.error('[Error]', err);
-  res.status(err.status || 500).json({
-    success: false,
-    message: CONFIG.NODE_ENV === 'production' ? '服务器内部错误' : err.message,
-    stack: CONFIG.NODE_ENV === 'production' ? undefined : err.stack,
-  });
-});
-
 const startServer = async () => {
+  let dbConnected = false;
+  let redisConnected = false;
+
   try {
     await mongoose.connect(CONFIG.MONGODB_URI);
     console.log(`[MongoDB] Connected to ${CONFIG.MONGODB_URI.split('@').pop()}`);
+    dbConnected = true;
+  } catch (error) {
+    console.warn('[MongoDB] Connection failed, running in mock mode');
+    process.env.ENABLE_MOCK = 'true';
+  }
 
+  try {
     await redis.connect();
+    redisConnected = true;
+    console.log('[Redis] Connected');
+  } catch (error) {
+    console.warn('[Redis] Connection failed, running in mock mode');
+    process.env.ENABLE_MOCK = 'true';
+  }
 
-    const socketService = SocketService.getInstance(httpServer);
-    console.log('[Socket.IO] Initialized');
+  if (process.env.ENABLE_MOCK === 'true') {
+    app.use('/api', mockMiddleware);
+    console.log('[Mock] Mock mode enabled');
+  }
 
-    TournamentService.startMatchmaking();
-    console.log('[Matchmaking] Started');
+  app.use('/api', routes);
+
+  app.use((req, res) => {
+    res.status(404).json({ success: false, message: '接口不存在' });
+  });
+
+  app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
+    console.error('[Error]', err);
+    res.status(err.status || 500).json({
+      success: false,
+      message: CONFIG.NODE_ENV === 'production' ? '服务器内部错误' : err.message,
+      stack: CONFIG.NODE_ENV === 'production' ? undefined : err.stack,
+    });
+  });
+
+  if (dbConnected && redisConnected) {
+    try {
+      TournamentService.startMatchmaking();
+      console.log('[Matchmaking] Started');
+    } catch (e) {
+      console.warn('[Matchmaking] Start failed:', e.message);
+    }
 
     setInterval(async () => {
       try {
@@ -96,16 +119,15 @@ const startServer = async () => {
         console.error('[Tournament Check]', e);
       }
     }, 60000);
-
-    httpServer.listen(CONFIG.PORT, () => {
-      console.log(`[Server] Magic Firework World Server running on port ${CONFIG.PORT}`);
-      console.log(`[Server] Environment: ${CONFIG.NODE_ENV}`);
-      console.log(`[Server] API: http://localhost:${CONFIG.PORT}/api/v1`);
-    });
-  } catch (error) {
-    console.error('[Startup] Fatal error:', error);
-    process.exit(1);
   }
+
+  httpServer.listen(CONFIG.PORT, () => {
+    console.log(`[Server] Magic Firework World Server running on port ${CONFIG.PORT}`);
+    console.log(`[Server] Environment: ${CONFIG.NODE_ENV}`);
+    console.log(`[Server] Database: ${dbConnected ? 'connected' : 'mock mode'}`);
+    console.log(`[Server] Redis: ${redisConnected ? 'connected' : 'mock mode'}`);
+    console.log(`[Server] API: http://localhost:${CONFIG.PORT}/api`);
+  });
 };
 
 process.on('SIGINT', async () => {

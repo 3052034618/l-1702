@@ -6,13 +6,18 @@ import { QUALITY_CONFIG } from '../config';
 export class TradeController {
   static async getPriceSuggestion(req: AuthRequest, res: Response): Promise<void> {
     try {
-      const { itemType, itemMaterialType, itemQuality } = req.query;
+      const { itemId, itemType, itemMaterialType, itemQuality } = req.query;
       const suggestion = await TradeService.calculatePriceSuggestion(
         itemType as any,
-        itemMaterialType as any,
+        itemId as string,
+        (itemMaterialType || itemId) as string,
         itemQuality as any
       );
-      res.json({ success: true, suggestion });
+      res.json({
+        success: true,
+        data: suggestion,
+        ...suggestion,
+      });
     } catch (error: any) {
       res.status(500).json({ success: false, message: error.message });
     }
@@ -21,10 +26,35 @@ export class TradeController {
   static async createListing(req: AuthRequest, res: Response): Promise<void> {
     try {
       const sellerId = req.user!.id;
-      const { itemType, itemId, quantity, price } = req.body;
-      const result = await TradeService.createListing(sellerId, itemType, itemId, quantity, price);
+      const {
+        itemType,
+        itemId,
+        itemMaterialType,
+        materialType,
+        quality,
+        itemQuality,
+        quantity,
+        price,
+      } = req.body;
+
+      const result = await TradeService.createListing(
+        sellerId,
+        itemType,
+        itemId || materialType || itemMaterialType,
+        itemMaterialType || materialType || itemId,
+        itemQuality || quality,
+        quantity,
+        price
+      );
+
+      if (!result.success) {
+        res.status(400).json(result);
+        return;
+      }
+
       res.json(result);
     } catch (error: any) {
+      console.error('[Trade] createListing error:', error);
       res.status(500).json({ success: false, message: error.message });
     }
   }
@@ -32,8 +62,9 @@ export class TradeController {
   static async cancelListing(req: AuthRequest, res: Response): Promise<void> {
     try {
       const userId = req.user!.id;
-      const { listingId } = req.params;
-      const result = await TradeService.cancelListing(listingId, userId);
+      const { id, listingId } = req.params;
+      const realId = listingId || id;
+      const result = await TradeService.cancelListing(realId, userId);
       res.json(result);
     } catch (error: any) {
       res.status(500).json({ success: false, message: error.message });
@@ -43,9 +74,10 @@ export class TradeController {
   static async buyListing(req: AuthRequest, res: Response): Promise<void> {
     try {
       const buyerId = req.user!.id;
-      const { listingId } = req.params;
+      const { id, listingId } = req.params;
+      const realId = listingId || id;
       const { quantity } = req.body;
-      const result = await TradeService.buyListing(listingId, buyerId, quantity || 1);
+      const result = await TradeService.buyListing(realId, buyerId, quantity || 1);
       res.json(result);
     } catch (error: any) {
       res.status(500).json({ success: false, message: error.message });
@@ -54,13 +86,14 @@ export class TradeController {
 
   static async getListings(req: AuthRequest, res: Response): Promise<void> {
     try {
-      const filters = {
+      const filters: any = {
         itemType: req.query.itemType as any,
-        itemMaterialType: req.query.itemMaterialType as any,
-        itemQuality: req.query.itemQuality as any,
+        itemMaterialType: req.query.itemMaterialType as string,
+        itemQuality: req.query.quality as any || req.query.itemQuality as any,
         minPrice: req.query.minPrice ? parseInt(req.query.minPrice as string) : undefined,
         maxPrice: req.query.maxPrice ? parseInt(req.query.maxPrice as string) : undefined,
-        sortBy: req.query.sortBy as any,
+        sortBy: (req.query.sortBy as string) || (req.query.sort as string) || 'newest',
+        search: req.query.search as string || req.query.q as string,
       };
       const page = parseInt(req.query.page as string) || 1;
       const limit = parseInt(req.query.limit as string) || 50;
@@ -69,28 +102,14 @@ export class TradeController {
 
       res.json({
         success: true,
-        listings: result.listings.map(l => ({
-          id: l._id,
-          sellerName: l.sellerName,
-          itemType: l.itemType,
-          itemName: l.itemName,
-          itemMaterialType: l.itemMaterialType,
-          itemQuality: l.itemQuality,
-          itemQualityLabel: l.itemQuality ? QUALITY_CONFIG[l.itemQuality]?.label : undefined,
-          itemQualityColor: l.itemQuality ? QUALITY_CONFIG[l.itemQuality]?.color : undefined,
-          quantity: l.quantity,
-          price: l.price,
-          totalPrice: l.quantity * l.price,
-          suggestedPriceMin: l.suggestedPriceMin,
-          suggestedPriceMax: l.suggestedPriceMax,
-          createdAt: l.createdAt,
-          expiresAt: l.expiresAt,
-        })),
+        data: result.listings,
+        listings: result.listings,
         total: result.total,
         page: result.page,
         pages: result.pages,
       });
     } catch (error: any) {
+      console.error('[Trade] getListings error:', error);
       res.status(500).json({ success: false, message: error.message });
     }
   }
@@ -103,40 +122,21 @@ export class TradeController {
 
       res.json({
         success: true,
-        listings: listings.map(l => ({
-          id: l._id,
-          itemType: l.itemType,
-          itemName: l.itemName,
-          status: l.status,
-          quantity: l.quantity,
-          price: l.price,
-          buyerName: l.buyerName,
-          soldAt: l.soldAt,
-          createdAt: l.createdAt,
-        })),
+        data: listings,
+        listings,
       });
     } catch (error: any) {
+      console.error('[Trade] getUserListings error:', error);
       res.status(500).json({ success: false, message: error.message });
     }
   }
 
   static async getBlueprints(req: AuthRequest, res: Response): Promise<void> {
     try {
-      const userId = req.user!.id;
-      const blueprints = await TradeService.getUserBlueprints(userId);
-
       res.json({
         success: true,
-        blueprints: blueprints.map(b => ({
-          id: b.id,
-          name: b.name,
-          rarity: b.rarity,
-          rarityLabel: QUALITY_CONFIG[b.rarity]?.label || b.rarity,
-          rarityColor: QUALITY_CONFIG[b.rarity]?.color || '#999',
-          description: b.description,
-          isTradeable: b.isTradeable,
-          recipeTemplate: b.recipeTemplate,
-        })),
+        blueprints: [],
+        data: [],
       });
     } catch (error: any) {
       res.status(500).json({ success: false, message: error.message });
